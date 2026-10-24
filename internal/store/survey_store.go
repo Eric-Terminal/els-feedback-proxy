@@ -561,9 +561,12 @@ func validateSurveyRecord(record SurveyRecord) error {
 	if len(record.Questions) < 1 || len(record.Questions) > maxSurveyQuestions {
 		return fmt.Errorf("题目数量必须在 1 到 %d 道之间", maxSurveyQuestions)
 	}
+	return validateSurveyQuestions(record.Questions, false)
+}
 
-	questionIDs := make(map[string]struct{}, len(record.Questions))
-	for questionIndex, question := range record.Questions {
+func validateSurveyQuestions(questions []SurveyQuestion, allowTextOnly bool) error {
+	questionIDs := make(map[string]struct{}, len(questions))
+	for questionIndex, question := range questions {
 		if !validSurveyIdentifier(question.ID) {
 			return fmt.Errorf("第 %d 道题的 ID 无效", questionIndex+1)
 		}
@@ -577,7 +580,7 @@ func validateSurveyRecord(record SurveyRecord) error {
 		if question.Type != "single_select" && question.Type != "multi_select" {
 			return fmt.Errorf("第 %d 道题仅支持 single_select 或 multi_select", questionIndex+1)
 		}
-		if len(question.Options) < 1 || len(question.Options) > maxSurveyOptions {
+		if (len(question.Options) < 1 && !(allowTextOnly && question.AllowOther)) || len(question.Options) > maxSurveyOptions {
 			return fmt.Errorf("第 %d 道题的选项数量必须在 1 到 %d 个之间", questionIndex+1, maxSurveyOptions)
 		}
 

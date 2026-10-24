@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>ELS 设备留言</title>
+  <link rel="stylesheet" href="/admin/assets/admin.css?v={{.Version}}-{{.Commit}}-device-messages" />
+  <script src="/admin/assets/device-messages.js?v={{.Version}}-{{.Commit}}" defer></script>
+</head>
+<body class="device-messages-page">
+  <header class="topbar">
+    <div class="brand"><div><p class="eyebrow">ETOS LLM Studio</p><h1>设备留言</h1></div></div>
+    <nav class="admin-nav" aria-label="管理页面">
+      <a class="admin-nav-link" href="/">概览</a>
+      <a class="admin-nav-link" href="/admin/announcements">公告</a>
+      <a class="admin-nav-link" href="/admin/surveys">意见征集</a>
+      <a class="admin-nav-link is-active" href="/admin/device-messages" aria-current="page">设备留言</a>
+      <a class="admin-nav-link" href="/admin/distribution">官方数据</a>
+    </nav>
+    {{if .ShowLogout}}<form method="post" action="/admin/logout"><button class="button button-secondary">退出</button></form>{{end}}
+  </header>
+  <main class="page-shell">
+    <p id="status" role="status" aria-live="polite"></p>
+    <section class="workspace">
+      <aside class="panel announcement-browser">
+        <div class="panel-heading"><h2>留言记录</h2><button id="refresh" class="button button-secondary" type="button">刷新</button></div>
+        <label class="search-field">搜索设备、标题、工单或备注<input id="search" type="search" /></label>
+        <div id="records" class="record-list"></div>
+      </aside>
+      <section class="panel editor-panel">
+        <div class="panel-heading"><h2 id="editor-title">新留言</h2><button id="new-message" class="button button-secondary" type="button">新建</button></div>
+        <form id="message-form" class="announcement-form">
+          <fieldset><legend>接收设备</legend>
+            <label>设备标识<input id="device-id" required pattern="[0-9a-f]{64}" maxlength="64" autocomplete="off" /><small>从新版本客户端提交的 GitHub 反馈正文复制。每台设备独立。</small></label>
+            <div class="form-grid form-grid-two">
+              <label>关联工单（可选）<input id="issue-number" type="number" min="1" step="1" /></label>
+              <label>内部备注<textarea id="note" maxlength="2000" rows="2"></textarea><small>仅后台可见，不发送给用户。</small></label>
+            </div>
+          </fieldset>
+          <fieldset><legend>用户看到的内容</legend>
+            <label>标题<input id="title" required maxlength="200" /></label>
+            <label>留言<textarea id="description" maxlength="2000" rows="4"></textarea></label>
+            <p class="device-message-help">回答仅在后台查看，成功提交后自动结束。没有问题时，用户确认收到即可。</p>
+          </fieldset>
+          <fieldset><legend>问题</legend><div id="questions" class="question-list"></div><button id="add-question" class="button button-secondary" type="button">添加问题</button></fieldset>
+          <div class="form-actions"><button id="send" class="button button-primary" type="submit">发送留言</button></div>
+        </form>
+        <section id="detail" class="device-message-detail" hidden aria-label="留言详情"></section>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

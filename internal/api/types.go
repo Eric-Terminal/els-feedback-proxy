@@ -1,9 +1,13 @@
 package api
 
-import "strings"
+import (
+	"els-feedback-proxy/internal/store"
+	"strings"
+)
 
 // SubmitIssueRequest 客户端提交反馈请求体
 type SubmitIssueRequest struct {
+	DeviceID          string              `json:"device_id,omitempty"`
 	Type              string              `json:"type"`
 	Title             string              `json:"title"`
 	Detail            string              `json:"detail"`
@@ -62,6 +66,9 @@ func (r *SubmitIssueRequest) Normalize() {
 }
 
 func (r *SubmitIssueRequest) Validate() error {
+	if r.DeviceID != "" && !store.ValidDeviceID(r.DeviceID) {
+		return errBadRequest("device_id 格式无效")
+	}
 	if r.Type != "bug" && r.Type != "suggestion" {
 		return errBadRequest("type 仅支持 bug 或 suggestion")
 	}

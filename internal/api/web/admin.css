@@ -1462,6 +1462,66 @@ textarea:focus {
   }
 }
 
+.device-messages-page [hidden] {
+  display: none !important;
+}
+
+.device-message-detail {
+  display: grid;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+
+.device-messages-page .announcement-browser {
+  min-height: 360px;
+}
+
+.device-messages-page textarea {
+  min-height: 0;
+}
+
+.device-messages-page fieldset > .button {
+  align-self: flex-start;
+}
+
+.device-message-help {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.device-message-metadata {
+  color: var(--secondary);
+  font-size: 0.8rem;
+}
+
+.device-message-metadata summary {
+  cursor: pointer;
+}
+
+.device-message-metadata p {
+  padding-top: 10px;
+}
+
+.device-message-answer {
+  display: grid;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.device-message-answer h3 {
+  font-size: 0.95rem;
+}
+
+.device-message-detail p,
+.device-message-detail h2,
+.device-message-detail h3 {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

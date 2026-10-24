@@ -55,7 +55,7 @@ type adminPageData struct {
 }
 
 func (s *Server) adminInterfaceEnabled() bool {
-	return (s.announcements != nil || s.distribution != nil || s.surveys != nil) &&
+	return (s.announcements != nil || s.distribution != nil || s.surveys != nil || s.deviceMessages != nil) &&
 		strings.TrimSpace(s.cfg.AnnouncementAdminToken) != "" &&
 		strings.TrimSpace(s.cfg.AdminListenAddr) != ""
 }
@@ -67,6 +67,8 @@ func (s *Server) registerAdminUIRoutes() {
 	s.adminEngine.GET("/admin/announcements", s.handleAnnouncementAdminPage)
 	s.adminEngine.GET("/admin/distribution", s.handleDistributionAdminPage)
 	s.adminEngine.GET("/admin/surveys", s.handleSurveyAdminPage)
+	s.adminEngine.GET("/admin/device-messages", s.handleDeviceMessageAdminPage)
+	s.adminEngine.GET("/admin/assets/device-messages.js", serveAnnouncementAdminAsset("device-messages.js", "text/javascript; charset=utf-8"))
 	s.adminEngine.POST("/admin/login", s.handleAnnouncementAdminLogin)
 	s.adminEngine.POST("/admin/logout", s.handleAnnouncementAdminLogout)
 	s.adminEngine.GET("/admin/assets/admin.css", serveAnnouncementAdminAsset("admin.css", "text/css; charset=utf-8"))

@@ -43,6 +43,7 @@ type Server struct {
 	announcements       *store.AnnouncementStore
 	distribution        *store.DistributionStore
 	surveys             *store.SurveyStore
+	deviceMessages      *store.DeviceMessageStore
 	reviewer            moderation.Reviewer
 	archives            *store.BlockedArchiveStore
 	telemetry           *telemetrysvc.Store
@@ -129,6 +130,13 @@ func NewServer(
 		engine:           publicEngine,
 		adminEngine:      adminEngine,
 	}
+	if cfg.DataDir != "" {
+		messages, err := store.NewDeviceMessageStore(cfg.DataDir)
+		if err != nil {
+			panic(fmt.Sprintf("初始化设备留言失败: %v", err))
+		}
+		server.deviceMessages = messages
+	}
 	if cfg.GuideEnabled {
 		guideProxy, err := guide.NewProxy(guide.ProxyConfig{
 			UpstreamBaseURL: cfg.GuideUpstreamBaseURL,
@@ -205,6 +213,7 @@ func (s *Server) registerRoutes() {
 	s.registerAnnouncementRoutes()
 	s.registerDistributionRoutes()
 	s.registerSurveyRoutes()
+	s.registerDeviceMessageRoutes()
 	s.registerUpdateTimelineRoutes()
 	s.registerGuideRoutes()
 	if s.telemetry != nil {
@@ -227,6 +236,9 @@ func updateTimelineGatewayFrom(gh githubGateway) updateTimelineGateway {
 func (s *Server) registerAdminRoutes() {
 	if s.adminInterfaceEnabled() {
 		s.registerAdminUIRoutes()
+		if s.deviceMessages != nil {
+			s.registerDeviceMessageAdminRoutes()
+		}
 		if s.announcements != nil {
 			s.registerAnnouncementAdminRoutes()
 		}
@@ -339,6 +351,15 @@ func (s *Server) handleCreateIssue(c *gin.Context) {
 		return
 	}
 
+	if req.DeviceID != "" {
+		header := c.GetHeader("Authorization")
+		deviceID, valid := store.DeviceIDForToken(strings.TrimPrefix(header, "Bearer "))
+		if !strings.HasPrefix(header, "Bearer ") || !valid || deviceID != req.DeviceID {
+			writeError(c, http.StatusUnauthorized, "设备凭据无效")
+			return
+		}
+	}
+
 	dedupeKey := s.dedupeKey(clientIP, req)
 	if s.dedupe.SeenRecently(dedupeKey, s.cfg.DuplicateWindow) {
 		writeError(c, http.StatusConflict, "检测到短时间重复提交")
@@ -398,6 +419,9 @@ func (s *Server) handleCreateIssue(c *gin.Context) {
 		httpStatus = http.StatusAccepted
 	} else {
 		labels = append(labels, "status/triage")
+	}
+	if req.DeviceID != "" {
+		issueBody += fmt.Sprintf("\n## 反馈设备\n- 设备标识: `%s`\n", req.DeviceID)
 	}
 
 	issue, err := s.gh.CreateIssue(c.Request.Context(), github.CreateIssueInput{
