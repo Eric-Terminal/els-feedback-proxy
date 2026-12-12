@@ -42,7 +42,7 @@ async function request(path, options = {}) {
     ...options,
   });
   if (response.status === 401) {
-    window.location.href = "/admin/announcements";
+    window.location.reload();
     throw new Error("管理会话已过期");
   }
   if (!response.ok) {

@@ -13,25 +13,41 @@
         <div class="app-mark" aria-hidden="true">ELS</div>
         <p class="eyebrow">ETOS LLM Studio</p>
         <h1 id="login-title">服务管理</h1>
-        <p class="login-description">登录后可管理客户端公告与官方下发数据。</p>
+        <p class="login-description">登录后可管理客户端公告、意见征集、设备留言与官方下发数据。</p>
 
-        {{if .LoginFailed}}
-        <p class="form-message form-message-error" role="alert">管理口令不正确，请重新输入。</p>
+        {{if .RateLimited}}
+        <p class="form-message form-message-error" role="alert">登录尝试过于频繁，请稍后再试。</p>
+        {{else if .LoginFailed}}
+        <p class="form-message form-message-error" role="alert">用户名或密码不正确，请重新输入。</p>
         {{end}}
 
         <form class="login-form" method="post" action="/admin/login">
-          <label for="password">管理口令</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            autofocus
-            required
-          />
+          {{if .Next}}<input type="hidden" name="next" value="{{.Next}}" />{{end}}
+          <label for="username">
+            <span>用户名</span>
+            <input
+              id="username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              maxlength="64"
+              autofocus
+              required
+            />
+          </label>
+          <label for="password">
+            <span>密码</span>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </label>
           <button class="button button-primary button-full" type="submit">登录</button>
         </form>
-        <p class="login-note">管理入口仅供受信任的运维网络使用。</p>
+        <p class="login-note">所有管理请求均需通过身份认证。</p>
       </section>
     </main>
   </body>

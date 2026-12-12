@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Config 运行时配置
@@ -26,7 +27,8 @@ type Config struct {
 	SelfUpdateServiceName    string
 	SelfUpdateWorkingDir     string
 	AnnouncementAdminToken   string
-	AdminWebAuthDisabled     bool
+	AdminWebUsername         string
+	AdminWebPassword         string
 	AnnouncementCacheMaxAge  int
 	GitHubTokenLogin         string
 	DeveloperLogins          []string
@@ -84,7 +86,8 @@ func Load() (Config, error) {
 		SelfUpdateServiceName:    getEnv("SELF_UPDATE_SERVICE_NAME", "els-feedback-proxy"),
 		SelfUpdateWorkingDir:     strings.TrimSpace(os.Getenv("SELF_UPDATE_WORKING_DIR")),
 		AnnouncementAdminToken:   strings.TrimSpace(os.Getenv("ANNOUNCEMENT_ADMIN_TOKEN")),
-		AdminWebAuthDisabled:     getEnvAsBool("ADMIN_WEB_AUTH_DISABLED", false),
+		AdminWebUsername:         strings.TrimSpace(os.Getenv("ADMIN_WEB_USERNAME")),
+		AdminWebPassword:         strings.TrimSpace(os.Getenv("ADMIN_WEB_PASSWORD")),
 		AnnouncementCacheMaxAge:  clampInt(getEnvAsInt("ANNOUNCEMENT_CACHE_MAX_AGE_SECONDS", 300), 30, 3600),
 		GitHubTokenLogin:         strings.TrimSpace(os.Getenv("GITHUB_TOKEN_LOGIN")),
 		DeveloperLogins:          getEnvAsStringSlice("DEVELOPER_GITHUB_LOGINS"),
@@ -129,13 +132,24 @@ func Load() (Config, error) {
 	if cfg.GitHubToken == "" {
 		return Config{}, errors.New("缺少 GITHUB_TOKEN")
 	}
+	if getEnvAsBool("ADMIN_WEB_AUTH_DISABLED", false) {
+		return Config{}, errors.New("已移除 ADMIN_WEB_AUTH_DISABLED 免登录模式，请删除该配置并设置 ADMIN_WEB_USERNAME 与 ADMIN_WEB_PASSWORD")
+	}
 	if cfg.AnnouncementAdminToken != "" && len(cfg.AnnouncementAdminToken) < 16 {
 		return Config{}, errors.New("ANNOUNCEMENT_ADMIN_TOKEN 至少需要 16 个字符")
 	}
-	if cfg.AdminWebAuthDisabled && cfg.AnnouncementAdminToken == "" {
-		return Config{}, errors.New("关闭管理页面登录时仍需配置 ANNOUNCEMENT_ADMIN_TOKEN 签发会话")
+	if (cfg.AdminWebUsername == "") != (cfg.AdminWebPassword == "") {
+		return Config{}, errors.New("配置管理页面登录时必须同时设置 ADMIN_WEB_USERNAME 与 ADMIN_WEB_PASSWORD")
 	}
-	if (cfg.AnnouncementAdminToken != "" || cfg.SelfUpdateSecret != "") &&
+	if cfg.AdminWebUsername != "" {
+		if !isValidAdminUsername(cfg.AdminWebUsername) {
+			return Config{}, errors.New("ADMIN_WEB_USERNAME 长度需在 1 到 64 个字符之间且不能包含空白或控制字符")
+		}
+		if len(cfg.AdminWebPassword) < 12 {
+			return Config{}, errors.New("ADMIN_WEB_PASSWORD 至少需要 12 个字符")
+		}
+	}
+	if (cfg.AnnouncementAdminToken != "" || cfg.AdminWebUsername != "" || cfg.SelfUpdateSecret != "") &&
 		cfg.AdminListenAddr == "" {
 		return Config{}, errors.New("启用管理功能时必须配置 ADMIN_LISTEN_ADDR")
 	}
@@ -287,4 +301,16 @@ func normalizeModerationBaseURL(raw string) string {
 		return cleaned
 	}
 	return cleaned + "/v1"
+}
+
+func isValidAdminUsername(username string) bool {
+	if username == "" || len(username) > 64 {
+		return false
+	}
+	for _, r := range username {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }

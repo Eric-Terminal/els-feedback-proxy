@@ -52,6 +52,7 @@ type Server struct {
 	guideProxy          *guide.Proxy
 	guideSourceTrees    *guide.SourceTreeService
 	guideSourcePacks    *guide.SourcePackService
+	adminSessions       *adminSessionStore
 	engine              *gin.Engine
 	adminEngine         *gin.Engine
 }
@@ -127,6 +128,7 @@ func NewServer(
 		telemetry:        telemetryStore,
 		telemetryLimiter: security.NewFixedWindowLimiter(),
 		developers:       buildDeveloperLoginSet(cfg),
+		adminSessions:    newAdminSessionStore(adminSessionTTL, defaultMaxConcurrentAdminSession),
 		engine:           publicEngine,
 		adminEngine:      adminEngine,
 	}

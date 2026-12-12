@@ -125,7 +125,6 @@ func TestSurveyPublicSubmissionAndPrivateResults(t *testing.T) {
 
 func TestSurveyManagementPageOnlyExistsOnPrivateListener(t *testing.T) {
 	server := newSurveyTestServer(t, "survey-admin-token")
-	server.cfg.AdminWebAuthDisabled = true
 
 	publicResponse := httptest.NewRecorder()
 	server.engine.ServeHTTP(
@@ -136,11 +135,20 @@ func TestSurveyManagementPageOnlyExistsOnPrivateListener(t *testing.T) {
 		t.Fatalf("公网监听器不应注册意见征集管理页，实际 %d", publicResponse.Code)
 	}
 
-	adminResponse := httptest.NewRecorder()
+	unauthResponse := httptest.NewRecorder()
 	server.adminEngine.ServeHTTP(
-		adminResponse,
+		unauthResponse,
 		httptest.NewRequest(http.MethodGet, "/admin/surveys", nil),
 	)
+	if unauthResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("内网意见征集管理页未登录应返回 401，实际 %d", unauthResponse.Code)
+	}
+
+	sessionCookie := loginTestAdminWeb(t, server, "eric", "web-admin-password-123", "/admin/surveys")
+	adminRequest := httptest.NewRequest(http.MethodGet, "/admin/surveys", nil)
+	adminRequest.AddCookie(sessionCookie)
+	adminResponse := httptest.NewRecorder()
+	server.adminEngine.ServeHTTP(adminResponse, adminRequest)
 	if adminResponse.Code != http.StatusOK ||
 		!strings.Contains(adminResponse.Body.String(), "稿件与语言版本") ||
 		!strings.Contains(adminResponse.Body.String(), "/admin/assets/survey.js") {
@@ -158,6 +166,8 @@ func newSurveyTestServer(t *testing.T, adminToken string) *Server {
 		config.Config{
 			AdminListenAddr:          "127.0.0.1:8521",
 			AnnouncementAdminToken:   adminToken,
+			AdminWebUsername:         "eric",
+			AdminWebPassword:         "web-admin-password-123",
 			AnnouncementCacheMaxAge:  300,
 			AdminLoginLimitPerWindow: 10,
 			ChallengeLimitPerWindow:  30,

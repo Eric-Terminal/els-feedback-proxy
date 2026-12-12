@@ -135,10 +135,13 @@ func TestAnnouncementAdminCRUDPublishesOnlyEnabledRecords(t *testing.T) {
 }
 
 func TestAnnouncementAdminLoginCreatesProtectedSession(t *testing.T) {
-	const adminToken = "browser-admin-token"
+	const adminToken = "cli-only-admin-token"
 	server := newAnnouncementTestServer(t, adminToken)
 
-	form := url.Values{"password": {adminToken}}
+	form := url.Values{
+		"username": {"eric"},
+		"password": {"web-admin-password-123"},
+	}
 	loginRequest := httptest.NewRequest(
 		http.MethodPost,
 		"/admin/login",
@@ -151,14 +154,13 @@ func TestAnnouncementAdminLoginCreatesProtectedSession(t *testing.T) {
 	if loginResponse.Code != http.StatusSeeOther {
 		t.Fatalf("登录成功应返回 303，实际 %d", loginResponse.Code)
 	}
-	cookies := loginResponse.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != announcementAdminCookieName ||
-		!cookies[0].HttpOnly || cookies[0].Secure {
-		t.Fatalf("管理会话 Cookie 安全属性不正确: %+v", cookies)
+	sessionCookie := findCookieByName(loginResponse.Result().Cookies(), adminSessionCookieName)
+	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.Secure {
+		t.Fatalf("管理会话 Cookie 安全属性不正确: %+v", loginResponse.Result().Cookies())
 	}
 
 	pageRequest := httptest.NewRequest(http.MethodGet, "/admin/announcements", nil)
-	pageRequest.AddCookie(cookies[0])
+	pageRequest.AddCookie(sessionCookie)
 	pageResponse := httptest.NewRecorder()
 	server.adminEngine.ServeHTTP(pageResponse, pageRequest)
 	if pageResponse.Code != http.StatusOK ||
@@ -174,7 +176,7 @@ func TestAnnouncementAdminLoginCreatesProtectedSession(t *testing.T) {
 	crossOriginRequest.Host = "feedback.els.ericterminal.com"
 	crossOriginRequest.Header.Set("Origin", "https://attacker.example")
 	crossOriginRequest.Header.Set("Content-Type", "application/json")
-	crossOriginRequest.AddCookie(cookies[0])
+	crossOriginRequest.AddCookie(sessionCookie)
 	crossOriginResponse := httptest.NewRecorder()
 	server.adminEngine.ServeHTTP(crossOriginResponse, crossOriginRequest)
 	if crossOriginResponse.Code != http.StatusForbidden {
@@ -205,59 +207,43 @@ func TestPublicListenerDoesNotRegisterAdminRoutes(t *testing.T) {
 		adminResponse,
 		httptest.NewRequest(http.MethodGet, "/", nil),
 	)
-	if adminResponse.Code != http.StatusOK ||
-		!strings.Contains(adminResponse.Body.String(), "管理口令") {
-		t.Fatalf("内网管理监听器应提供登录页，实际返回 %d", adminResponse.Code)
+	if adminResponse.Code != http.StatusUnauthorized ||
+		!strings.Contains(adminResponse.Body.String(), "用户名") ||
+		!strings.Contains(adminResponse.Body.String(), "密码") {
+		t.Fatalf("内网管理监听器未登录应返回 401 登录页，实际返回 %d", adminResponse.Code)
 	}
 }
 
-func TestAdminHomeCanIssuePasswordlessWebSession(t *testing.T) {
-	server := newAnnouncementTestServer(t, "browser-admin-token")
-	server.cfg.AdminWebAuthDisabled = true
+func TestAdminHomeRequiresAuthenticatedSession(t *testing.T) {
+	server := newAnnouncementTestServer(t, "cli-admin-token-1234")
 
-	homeResponse := httptest.NewRecorder()
+	unauthenticated := httptest.NewRecorder()
 	server.adminEngine.ServeHTTP(
-		homeResponse,
+		unauthenticated,
 		httptest.NewRequest(http.MethodGet, "/", nil),
 	)
+	if unauthenticated.Code != http.StatusUnauthorized ||
+		len(unauthenticated.Result().Cookies()) != 0 {
+		t.Fatalf("未登录访问管理首页不得自动签发会话: code=%d cookies=%+v", unauthenticated.Code, unauthenticated.Result().Cookies())
+	}
+
+	sessionCookie := loginTestAdminWeb(t, server, "eric", "web-admin-password-123", "/")
+	homeRequest := httptest.NewRequest(http.MethodGet, "/", nil)
+	homeRequest.AddCookie(sessionCookie)
+	homeResponse := httptest.NewRecorder()
+	server.adminEngine.ServeHTTP(homeResponse, homeRequest)
 	if homeResponse.Code != http.StatusOK ||
 		!strings.Contains(homeResponse.Body.String(), "<h2>概览</h2>") ||
 		!strings.Contains(homeResponse.Body.String(), "管理项目") ||
 		!strings.Contains(homeResponse.Body.String(), `href="/admin/announcements"`) ||
 		!strings.Contains(homeResponse.Body.String(), `href="/admin/surveys"`) ||
+		!strings.Contains(homeResponse.Body.String(), `href="/admin/device-messages"`) ||
 		!strings.Contains(homeResponse.Body.String(), `href="/admin/distribution"`) ||
-		!strings.Contains(homeResponse.Body.String(), "内网免登录") {
-		t.Fatalf("免登录管理首页响应不正确: code=%d body=%s", homeResponse.Code, homeResponse.Body.String())
+		!strings.Contains(homeResponse.Body.String(), "<code>eric</code>") {
+		t.Fatalf("认证后管理首页响应不正确: code=%d body=%s", homeResponse.Code, homeResponse.Body.String())
 	}
 	if contentType := homeResponse.Header().Get("Content-Type"); contentType != "text/html; charset=utf-8" {
 		t.Fatalf("管理首页 Content-Type 不正确: %s", contentType)
-	}
-	cookies := homeResponse.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != announcementAdminCookieName {
-		t.Fatalf("免登录首页应自动签发管理会话: %+v", cookies)
-	}
-
-	apiRequest := httptest.NewRequest(http.MethodGet, "/v1/admin/announcements", nil)
-	apiRequest.AddCookie(cookies[0])
-	apiResponse := httptest.NewRecorder()
-	server.adminEngine.ServeHTTP(apiResponse, apiRequest)
-	if apiResponse.Code != http.StatusOK {
-		t.Fatalf("自动签发的会话应能访问管理 API，实际 %d", apiResponse.Code)
-	}
-
-	crossOriginRequest := httptest.NewRequest(
-		http.MethodPost,
-		"/v1/admin/announcements",
-		strings.NewReader(`{"id":1,"type":"info","title":"标题","body":"正文","enabled":true}`),
-	)
-	crossOriginRequest.Host = "192.168.31.102:8521"
-	crossOriginRequest.Header.Set("Origin", "https://attacker.example")
-	crossOriginRequest.Header.Set("Content-Type", "application/json")
-	crossOriginRequest.AddCookie(cookies[0])
-	crossOriginResponse := httptest.NewRecorder()
-	server.adminEngine.ServeHTTP(crossOriginResponse, crossOriginRequest)
-	if crossOriginResponse.Code != http.StatusForbidden {
-		t.Fatalf("免登录页面仍应拒绝跨站管理请求，实际 %d", crossOriginResponse.Code)
 	}
 }
 
@@ -267,10 +253,18 @@ func newAnnouncementTestServer(t *testing.T, adminToken string) *Server {
 	if err != nil {
 		t.Fatalf("初始化公告存储失败: %v", err)
 	}
+	webUser := ""
+	webPass := ""
+	if adminToken != "" {
+		webUser = "eric"
+		webPass = "web-admin-password-123"
+	}
 	return NewServer(
 		config.Config{
 			AdminListenAddr:          "127.0.0.1:8081",
 			AnnouncementAdminToken:   adminToken,
+			AdminWebUsername:         webUser,
+			AdminWebPassword:         webPass,
 			AnnouncementCacheMaxAge:  300,
 			AdminLoginLimitPerWindow: 10,
 			RateWindow:               15 * time.Minute,

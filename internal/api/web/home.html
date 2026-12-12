@@ -25,11 +25,9 @@
           <a class="admin-nav-link" href="/admin/distribution">官方数据</a>
         </nav>
         <span class="service-status"><span class="status-dot"></span>服务已连接</span>
-        {{if .ShowLogout}}
         <form method="post" action="/admin/logout">
           <button class="button button-secondary" type="submit">退出</button>
         </form>
-        {{end}}
       </div>
     </header>
 
@@ -123,8 +121,8 @@
               <dd><code title="{{.Commit}}">{{.Commit}}</code></dd>
             </div>
             <div>
-              <dt>页面访问</dt>
-              <dd>{{if .WebAuthDisabled}}内网免登录{{else}}口令会话{{end}}</dd>
+              <dt>当前账号</dt>
+              <dd><code>{{.Username}}</code></dd>
             </div>
           </dl>
         </aside>

@@ -43,7 +43,6 @@ env \
   PORT="$public_port" \
   ADMIN_LISTEN_ADDR="127.0.0.1:$admin_port" \
   ANNOUNCEMENT_ADMIN_TOKEN="synthetic-admin-token" \
-  ADMIN_WEB_AUTH_DISABLED="true" \
   GITHUB_TOKEN="synthetic-github-token" \
   GITHUB_TOKEN_LOGIN="synthetic-bot" \
   MODERATION_ENABLED="false" \

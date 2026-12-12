@@ -1,15 +1,10 @@
 package api
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
-	"encoding/hex"
 	"html/template"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,9 +14,9 @@ import (
 )
 
 const (
-	announcementAdminCookieName = "els_announcement_admin"
-	announcementAdminSessionTTL = 12 * time.Hour
-	maxAdminLoginBody           = 8 << 10
+	maxAdminLoginBody            = 8 << 10
+	defaultAdminLoginRateLimit   = 10
+	defaultAdminLoginLimitWindow = 15 * time.Minute
 )
 
 //go:embed web/*
@@ -48,15 +43,33 @@ var surveyAdminTemplate = template.Must(
 )
 
 type adminPageData struct {
-	ShowLogout      bool
-	WebAuthDisabled bool
-	Version         string
-	Commit          string
+	Username string
+	Version  string
+	Commit   string
+}
+
+type adminLoginPageData struct {
+	LoginFailed bool
+	RateLimited bool
+	Next        string
+}
+
+func (s *Server) adminHasContentStores() bool {
+	return s.announcements != nil || s.distribution != nil || s.surveys != nil || s.deviceMessages != nil
+}
+
+func (s *Server) adminAPIAuthEnabled() bool {
+	return strings.TrimSpace(s.cfg.AnnouncementAdminToken) != ""
+}
+
+func (s *Server) adminWebAuthEnabled() bool {
+	return strings.TrimSpace(s.cfg.AdminWebUsername) != "" &&
+		strings.TrimSpace(s.cfg.AdminWebPassword) != ""
 }
 
 func (s *Server) adminInterfaceEnabled() bool {
-	return (s.announcements != nil || s.distribution != nil || s.surveys != nil || s.deviceMessages != nil) &&
-		strings.TrimSpace(s.cfg.AnnouncementAdminToken) != "" &&
+	return s.adminHasContentStores() &&
+		(s.adminAPIAuthEnabled() || s.adminWebAuthEnabled()) &&
 		strings.TrimSpace(s.cfg.AdminListenAddr) != ""
 }
 
@@ -68,165 +81,195 @@ func (s *Server) registerAdminUIRoutes() {
 	s.adminEngine.GET("/admin/distribution", s.handleDistributionAdminPage)
 	s.adminEngine.GET("/admin/surveys", s.handleSurveyAdminPage)
 	s.adminEngine.GET("/admin/device-messages", s.handleDeviceMessageAdminPage)
-	s.adminEngine.GET("/admin/assets/device-messages.js", serveAnnouncementAdminAsset("device-messages.js", "text/javascript; charset=utf-8"))
 	s.adminEngine.POST("/admin/login", s.handleAnnouncementAdminLogin)
 	s.adminEngine.POST("/admin/logout", s.handleAnnouncementAdminLogout)
-	s.adminEngine.GET("/admin/assets/admin.css", serveAnnouncementAdminAsset("admin.css", "text/css; charset=utf-8"))
+
+	// 登录页仅依赖样式表；后台业务脚本必须在建立有效会话后才允许读取。
+	s.adminEngine.GET(
+		"/admin/assets/admin.css",
+		servePublicAdminAsset("admin.css", "text/css; charset=utf-8"),
+	)
 	s.adminEngine.GET(
 		"/admin/assets/admin.js",
-		serveAnnouncementAdminAsset("admin.js", "text/javascript; charset=utf-8"),
+		s.serveProtectedAdminAsset("admin.js", "text/javascript; charset=utf-8"),
 	)
 	s.adminEngine.GET(
 		"/admin/assets/distribution.js",
-		serveAnnouncementAdminAsset("distribution.js", "text/javascript; charset=utf-8"),
+		s.serveProtectedAdminAsset("distribution.js", "text/javascript; charset=utf-8"),
 	)
 	s.adminEngine.GET(
 		"/admin/assets/survey.js",
-		serveAnnouncementAdminAsset("survey.js", "text/javascript; charset=utf-8"),
+		s.serveProtectedAdminAsset("survey.js", "text/javascript; charset=utf-8"),
+	)
+	s.adminEngine.GET(
+		"/admin/assets/device-messages.js",
+		s.serveProtectedAdminAsset("device-messages.js", "text/javascript; charset=utf-8"),
 	)
 }
 
 func (s *Server) handleAdminHomePage(c *gin.Context) {
-	writeAnnouncementAdminPageHeaders(c)
-	if !s.prepareAdminPageSession(c) {
+	pageData, ok := s.prepareAdminPageSession(c)
+	if !ok {
 		return
 	}
-	if err := adminHomeTemplate.ExecuteTemplate(c.Writer, "home.html", s.adminPageData()); err != nil {
+	if err := adminHomeTemplate.ExecuteTemplate(c.Writer, "home.html", pageData); err != nil {
 		c.Status(http.StatusInternalServerError)
 	}
 }
 
 func (s *Server) handleAnnouncementAdminPage(c *gin.Context) {
-	writeAnnouncementAdminPageHeaders(c)
-	if !s.prepareAdminPageSession(c) {
+	pageData, ok := s.prepareAdminPageSession(c)
+	if !ok {
 		return
 	}
-
-	if err := announcementAdminTemplate.ExecuteTemplate(
-		c.Writer,
-		"admin.html",
-		s.adminPageData(),
-	); err != nil {
+	if err := announcementAdminTemplate.ExecuteTemplate(c.Writer, "admin.html", pageData); err != nil {
 		c.Status(http.StatusInternalServerError)
 	}
 }
 
 func (s *Server) handleDistributionAdminPage(c *gin.Context) {
-	writeAnnouncementAdminPageHeaders(c)
-	if !s.prepareAdminPageSession(c) {
+	pageData, ok := s.prepareAdminPageSession(c)
+	if !ok {
 		return
 	}
-
-	if err := distributionAdminTemplate.ExecuteTemplate(
-		c.Writer,
-		"distribution.html",
-		s.adminPageData(),
-	); err != nil {
+	if err := distributionAdminTemplate.ExecuteTemplate(c.Writer, "distribution.html", pageData); err != nil {
 		c.Status(http.StatusInternalServerError)
 	}
 }
 
 func (s *Server) handleSurveyAdminPage(c *gin.Context) {
-	writeAnnouncementAdminPageHeaders(c)
-	if !s.prepareAdminPageSession(c) {
+	pageData, ok := s.prepareAdminPageSession(c)
+	if !ok {
 		return
 	}
-
-	if err := surveyAdminTemplate.ExecuteTemplate(
-		c.Writer,
-		"survey.html",
-		s.adminPageData(),
-	); err != nil {
+	if err := surveyAdminTemplate.ExecuteTemplate(c.Writer, "survey.html", pageData); err != nil {
 		c.Status(http.StatusInternalServerError)
 	}
 }
 
 func (s *Server) handleAnnouncementAdminLogin(c *gin.Context) {
-	if s.cfg.AdminWebAuthDisabled {
-		s.setAdminSessionCookie(c)
-		c.Redirect(http.StatusSeeOther, "/")
+	if !s.adminWebAuthEnabled() {
+		writeAnnouncementAdminPageHeaders(c)
+		c.String(http.StatusForbidden, "管理页面未配置登录凭据")
+		return
+	}
+	if hasOriginOrReferer(c.Request) && !isSameOriginAdminRequest(c.Request) {
+		writeAnnouncementAdminPageHeaders(c)
+		c.String(http.StatusForbidden, "登录请求来源无效")
 		return
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBody)
-	if s.limiter != nil && !s.allowRate(
-		"announcement-admin-login",
-		c.ClientIP(),
-		s.cfg.AdminLoginLimitPerWindow,
-	) {
-		writeAnnouncementAdminPageHeaders(c)
-		c.String(http.StatusTooManyRequests, "登录尝试过于频繁，请稍后再试")
+	parseErr := c.Request.ParseForm()
+	next := sanitizeAdminNextPath(c.Request.FormValue("next"))
+
+	if !s.allowAdminLoginRate(c.ClientIP()) {
+		s.renderAdminLoginPage(c, http.StatusTooManyRequests, adminLoginPageData{
+			RateLimited: true,
+			Next:        next,
+		})
 		return
 	}
-	if err := c.Request.ParseForm(); err != nil {
-		c.Redirect(http.StatusSeeOther, "/?login=failed")
+	if parseErr != nil {
+		c.Redirect(http.StatusSeeOther, adminLoginFailureLocation(next))
 		return
 	}
 
-	provided := c.Request.FormValue("password")
-	expected := strings.TrimSpace(s.cfg.AnnouncementAdminToken)
-	if expected == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
-		c.Redirect(http.StatusSeeOther, "/?login=failed")
+	username := strings.TrimSpace(c.Request.FormValue("username"))
+	password := strings.TrimSpace(c.Request.FormValue("password"))
+	if !s.verifyAdminWebCredentials(username, password) {
+		c.Redirect(http.StatusSeeOther, adminLoginFailureLocation(next))
 		return
 	}
 
-	s.setAdminSessionCookie(c)
-	c.Redirect(http.StatusSeeOther, "/")
+	token, expiresAt, err := s.adminSessions.issue(s.cfg.AdminWebUsername)
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	s.setAdminSessionCookie(c, token, expiresAt)
+	c.Redirect(http.StatusSeeOther, next)
 }
 
-func (s *Server) setAdminSessionCookie(c *gin.Context) {
-	expiresAt := time.Now().UTC().Add(announcementAdminSessionTTL)
+func (s *Server) setAdminSessionCookie(c *gin.Context, token string, expiresAt time.Time) {
+	secure := c.Request.TLS != nil
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     announcementAdminCookieName,
-		Value:    s.makeAdminSession(expiresAt),
+		Name:     adminSessionCookieName,
+		Value:    token,
 		Path:     "/",
 		Expires:  expiresAt,
-		MaxAge:   int(announcementAdminSessionTTL.Seconds()),
+		MaxAge:   int(adminSessionTTL.Seconds()),
 		HttpOnly: true,
-		Secure:   c.Request.TLS != nil,
+		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
+	clearLegacyAdminCookie(c, secure)
 }
 
 func (s *Server) handleAnnouncementAdminLogout(c *gin.Context) {
+	if !isSameOriginAdminRequest(c.Request) {
+		writeError(c, http.StatusForbidden, "管理请求来源无效")
+		return
+	}
+	if cookie, err := c.Request.Cookie(adminSessionCookieName); err == nil {
+		s.adminSessions.revoke(cookie.Value)
+	}
+	secure := c.Request.TLS != nil
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     announcementAdminCookieName,
+		Name:     adminSessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   c.Request.TLS != nil,
+		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
+	clearLegacyAdminCookie(c, secure)
 	c.Redirect(http.StatusSeeOther, "/")
 }
 
-func (s *Server) prepareAdminPageSession(c *gin.Context) bool {
-	if s.adminSessionIsValid(c.Request) {
-		return true
-	}
-	if s.cfg.AdminWebAuthDisabled {
-		s.setAdminSessionCookie(c)
-		return true
-	}
-
-	c.Status(http.StatusOK)
-	if err := announcementLoginTemplate.ExecuteTemplate(c.Writer, "login.html", struct {
-		LoginFailed bool
-	}{
-		LoginFailed: c.Query("login") == "failed",
-	}); err != nil {
-		c.Status(http.StatusInternalServerError)
-	}
-	return false
+func clearLegacyAdminCookie(c *gin.Context, secure bool) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     legacyAnnouncementAdminCookie,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+	})
 }
 
-func (s *Server) adminPageData() adminPageData {
+func (s *Server) prepareAdminPageSession(c *gin.Context) (adminPageData, bool) {
+	writeAnnouncementAdminPageHeaders(c)
+	if !s.adminWebAuthEnabled() {
+		c.String(http.StatusForbidden, "管理页面未配置登录凭据")
+		return adminPageData{}, false
+	}
+	if username, ok := s.authenticatedAdminWebUser(c.Request); ok {
+		return s.adminPageData(username), true
+	}
+
+	s.renderAdminLoginPage(c, http.StatusUnauthorized, adminLoginPageData{
+		LoginFailed: c.Query("login") == "failed",
+		Next:        sanitizeAdminNextPath(c.Request.URL.Path),
+	})
+	return adminPageData{}, false
+}
+
+func (s *Server) renderAdminLoginPage(c *gin.Context, status int, data adminLoginPageData) {
+	writeAnnouncementAdminPageHeaders(c)
+	c.Status(status)
+	if err := announcementLoginTemplate.ExecuteTemplate(c.Writer, "login.html", data); err != nil {
+		c.Status(http.StatusInternalServerError)
+	}
+}
+
+func (s *Server) adminPageData(username string) adminPageData {
 	return adminPageData{
-		ShowLogout:      !s.cfg.AdminWebAuthDisabled,
-		WebAuthDisabled: s.cfg.AdminWebAuthDisabled,
-		Version:         buildinfo.Version,
-		Commit:          buildinfo.Commit,
+		Username: username,
+		Version:  buildinfo.Version,
+		Commit:   buildinfo.Commit,
 	}
 }
 
@@ -235,13 +278,15 @@ func (s *Server) requireAdmin(c *gin.Context) {
 		c.Next()
 		return
 	}
-	if !s.adminSessionIsValid(c.Request) {
+	if _, ok := s.authenticatedAdminWebUser(c.Request); !ok {
+		c.Header("Cache-Control", "no-store")
 		writeError(c, http.StatusUnauthorized, "管理会话无效或已过期")
 		c.Abort()
 		return
 	}
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead &&
 		!isSameOriginAdminRequest(c.Request) {
+		c.Header("Cache-Control", "no-store")
 		writeError(c, http.StatusForbidden, "管理请求来源无效")
 		c.Abort()
 		return
@@ -249,39 +294,82 @@ func (s *Server) requireAdmin(c *gin.Context) {
 	c.Next()
 }
 
-func (s *Server) makeAdminSession(expiresAt time.Time) string {
-	expires := strconv.FormatInt(expiresAt.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(s.cfg.AnnouncementAdminToken))
-	mac.Write([]byte("announcement-admin-session\n" + expires))
-	return expires + "." + hex.EncodeToString(mac.Sum(nil))
+func (s *Server) verifyAdminWebCredentials(username, password string) bool {
+	expectedUser := strings.TrimSpace(s.cfg.AdminWebUsername)
+	expectedPass := strings.TrimSpace(s.cfg.AdminWebPassword)
+	// 同时计算两项摘要比对，避免通过耗时差异探测合法用户名。
+	userMatch := constantTimeStringEqual(username, expectedUser)
+	passMatch := constantTimeStringEqual(password, expectedPass)
+	return expectedUser != "" && expectedPass != "" && userMatch && passMatch
 }
 
-func (s *Server) adminSessionIsValid(request *http.Request) bool {
-	cookie, err := request.Cookie(announcementAdminCookieName)
+func (s *Server) authenticatedAdminWebUser(request *http.Request) (string, bool) {
+	if !s.adminWebAuthEnabled() || s.adminSessions == nil {
+		return "", false
+	}
+	cookie, err := request.Cookie(adminSessionCookieName)
 	if err != nil {
-		return false
+		return "", false
 	}
-	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != 2 {
-		return false
-	}
-	expiresUnix, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil || time.Now().UTC().Unix() >= expiresUnix {
-		return false
-	}
-
-	expected := s.makeAdminSession(time.Unix(expiresUnix, 0).UTC())
-	return subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(expected)) == 1
+	return s.adminSessions.authenticate(cookie.Value)
 }
 
 func (s *Server) adminBearerIsValid(request *http.Request) bool {
+	expected := strings.TrimSpace(s.cfg.AnnouncementAdminToken)
+	if expected == "" {
+		return false
+	}
 	authorization := strings.TrimSpace(request.Header.Get("Authorization"))
 	if len(authorization) < 8 || !strings.EqualFold(authorization[:7], "Bearer ") {
 		return false
 	}
 	provided := strings.TrimSpace(authorization[7:])
-	expected := strings.TrimSpace(s.cfg.AnnouncementAdminToken)
-	return expected != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+	return provided != "" && constantTimeStringEqual(provided, expected)
+}
+
+func (s *Server) allowAdminLoginRate(clientIP string) bool {
+	limit := s.cfg.AdminLoginLimitPerWindow
+	if limit <= 0 {
+		limit = defaultAdminLoginRateLimit
+	}
+	window := s.cfg.RateWindow
+	if window <= 0 {
+		window = defaultAdminLoginLimitWindow
+	}
+	if s.limiter != nil {
+		return s.limiter.Allow("admin-web-login:"+clientIP, limit, window)
+	}
+	if s.telemetryLimiter != nil {
+		return s.telemetryLimiter.Allow("admin-web-login:"+clientIP, limit, window)
+	}
+	return true
+}
+
+func sanitizeAdminNextPath(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "/", "/admin", "/admin/":
+		return "/"
+	case "/admin/announcements",
+		"/admin/distribution",
+		"/admin/surveys",
+		"/admin/device-messages":
+		return strings.TrimSpace(raw)
+	default:
+		return "/"
+	}
+}
+
+func adminLoginFailureLocation(next string) string {
+	target := sanitizeAdminNextPath(next)
+	if target == "/" {
+		return "/?login=failed"
+	}
+	return target + "?login=failed"
+}
+
+func hasOriginOrReferer(request *http.Request) bool {
+	return strings.TrimSpace(request.Header.Get("Origin")) != "" ||
+		strings.TrimSpace(request.Header.Get("Referer")) != ""
 }
 
 func isSameOriginAdminRequest(request *http.Request) bool {
@@ -300,15 +388,32 @@ func isSameOriginAdminRequest(request *http.Request) bool {
 	return strings.EqualFold(parsed.Host, request.Host)
 }
 
-func serveAnnouncementAdminAsset(name, contentType string) gin.HandlerFunc {
+func servePublicAdminAsset(name, contentType string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		data, err := announcementAdminWeb.ReadFile("web/" + name)
 		if err != nil {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		c.Header("Cache-Control", "public, max-age=3600")
+		c.Header("Cache-Control", "private, no-cache")
 		c.Header("X-Content-Type-Options", "nosniff")
+		c.Data(http.StatusOK, contentType, data)
+	}
+}
+
+func (s *Server) serveProtectedAdminAsset(name, contentType string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+		if _, ok := s.authenticatedAdminWebUser(c.Request); !ok {
+			c.Status(http.StatusUnauthorized)
+			return
+		}
+		data, err := announcementAdminWeb.ReadFile("web/" + name)
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
 		c.Data(http.StatusOK, contentType, data)
 	}
 }

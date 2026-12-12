@@ -41,7 +41,7 @@ func (s *Server) registerTelemetryAdminRoutes() {
 
 func (s *Server) telemetryAdminEnabled() bool {
 	return s.telemetry != nil &&
-		strings.TrimSpace(s.cfg.AnnouncementAdminToken) != "" &&
+		(s.adminAPIAuthEnabled() || s.adminWebAuthEnabled()) &&
 		strings.TrimSpace(s.cfg.AdminListenAddr) != ""
 }
 

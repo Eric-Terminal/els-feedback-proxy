@@ -12,6 +12,10 @@ async function api(path = "", options = {}) {
     ...options, credentials: "same-origin", cache: "no-store",
     headers: { "Content-Type": "application/json" },
   });
+  if (response.status === 401) {
+    window.location.reload();
+    throw new Error("管理会话已过期");
+  }
   if (response.status === 204) return null;
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "请求失败，请重新登录后重试。");

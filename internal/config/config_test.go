@@ -6,32 +6,54 @@ import (
 	"time"
 )
 
-func TestLoadAdminWebAuthDisabled(t *testing.T) {
+func TestLoadRejectsRemovedAdminWebAuthDisabled(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "test-github-token")
 	t.Setenv("MODERATION_ENABLED", "false")
 	t.Setenv("ADMIN_LISTEN_ADDR", "127.0.0.1:8521")
-	t.Setenv("ANNOUNCEMENT_ADMIN_TOKEN", "test-admin-token")
-	t.Setenv("ADMIN_WEB_AUTH_DISABLED", "true")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("加载免登录管理配置失败: %v", err)
-	}
-	if !cfg.AdminWebAuthDisabled {
-		t.Fatalf("应启用管理页面免登录")
-	}
-}
-
-func TestLoadAdminWebAuthDisabledRequiresSessionSecret(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "test-github-token")
-	t.Setenv("MODERATION_ENABLED", "false")
-	t.Setenv("ADMIN_LISTEN_ADDR", "127.0.0.1:8521")
-	t.Setenv("ANNOUNCEMENT_ADMIN_TOKEN", "")
+	t.Setenv("ANNOUNCEMENT_ADMIN_TOKEN", "test-admin-token-1234")
 	t.Setenv("ADMIN_WEB_AUTH_DISABLED", "true")
 
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "ANNOUNCEMENT_ADMIN_TOKEN") {
-		t.Fatalf("缺少会话签名口令时应拒绝免登录配置，实际错误: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "ADMIN_WEB_AUTH_DISABLED") {
+		t.Fatalf("残留免登录配置时应拒绝启动，实际错误: %v", err)
+	}
+}
+
+func TestLoadAdminWebCredentialsValidation(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "test-github-token")
+	t.Setenv("MODERATION_ENABLED", "false")
+	t.Setenv("ADMIN_LISTEN_ADDR", "127.0.0.1:8521")
+	t.Setenv("ADMIN_WEB_USERNAME", "eric")
+	t.Setenv("ADMIN_WEB_PASSWORD", "strong-web-pass-123")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("加载网页登录凭据失败: %v", err)
+	}
+	if cfg.AdminWebUsername != "eric" || cfg.AdminWebPassword != "strong-web-pass-123" {
+		t.Fatalf("网页登录凭据读取不正确: user=%q", cfg.AdminWebUsername)
+	}
+
+	t.Setenv("ADMIN_WEB_PASSWORD", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "同时设置") {
+		t.Fatalf("仅设置用户名缺少密码时应拒绝启动，实际错误: %v", err)
+	}
+
+	t.Setenv("ADMIN_WEB_PASSWORD", "short-pass")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "12 个字符") {
+		t.Fatalf("过短网页密码应拒绝启动，实际错误: %v", err)
+	}
+
+	t.Setenv("ADMIN_WEB_USERNAME", "bad user")
+	t.Setenv("ADMIN_WEB_PASSWORD", "strong-web-pass-123")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_WEB_USERNAME") {
+		t.Fatalf("含空白字符的用户名应拒绝启动，实际错误: %v", err)
+	}
+
+	t.Setenv("ADMIN_WEB_USERNAME", "eric")
+	t.Setenv("ADMIN_LISTEN_ADDR", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_LISTEN_ADDR") {
+		t.Fatalf("启用网页管理但未设置 ADMIN_LISTEN_ADDR 时应拒绝启动，实际错误: %v", err)
 	}
 }
 

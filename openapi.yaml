@@ -946,7 +946,7 @@ components:
     announcementAdminToken:
       type: http
       scheme: bearer
-      description: 使用 ANNOUNCEMENT_ADMIN_TOKEN；浏览器管理台使用安全会话 Cookie
+      description: CLI 与管理 API 使用 ANNOUNCEMENT_ADMIN_TOKEN；浏览器管理台通过 ADMIN_WEB_USERNAME 与 ADMIN_WEB_PASSWORD 登录后使用服务端有状态会话 Cookie
     guideToken:
       type: http
       scheme: bearer

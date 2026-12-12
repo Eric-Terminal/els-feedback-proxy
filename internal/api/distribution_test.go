@@ -178,16 +178,20 @@ func TestDistributionAdminPageRequiresProtectedSession(t *testing.T) {
 		unauthenticatedResponse,
 		httptest.NewRequest(http.MethodGet, "/admin/distribution", nil),
 	)
-	if unauthenticatedResponse.Code != http.StatusOK ||
-		!strings.Contains(unauthenticatedResponse.Body.String(), "管理口令") {
+	if unauthenticatedResponse.Code != http.StatusUnauthorized ||
+		!strings.Contains(unauthenticatedResponse.Body.String(), "用户名") {
 		t.Fatalf(
-			"未登录访问官方数据页面应显示登录页: code=%d body=%s",
+			"未登录访问官方数据页面应返回 401 登录页: code=%d body=%s",
 			unauthenticatedResponse.Code,
 			unauthenticatedResponse.Body.String(),
 		)
 	}
 
-	form := url.Values{"password": {adminToken}}
+	form := url.Values{
+		"username": {"eric"},
+		"password": {"web-admin-password-123"},
+		"next":     {"/admin/distribution"},
+	}
 	loginRequest := httptest.NewRequest(
 		http.MethodPost,
 		"/admin/login",
@@ -197,12 +201,12 @@ func TestDistributionAdminPageRequiresProtectedSession(t *testing.T) {
 	loginResponse := httptest.NewRecorder()
 	server.adminEngine.ServeHTTP(loginResponse, loginRequest)
 
-	cookies := loginResponse.Result().Cookies()
-	if len(cookies) != 1 {
+	sessionCookie := findCookieByName(loginResponse.Result().Cookies(), adminSessionCookieName)
+	if sessionCookie == nil {
 		t.Fatalf("登录后未获得管理会话")
 	}
 	pageRequest := httptest.NewRequest(http.MethodGet, "/admin/distribution", nil)
-	pageRequest.AddCookie(cookies[0])
+	pageRequest.AddCookie(sessionCookie)
 	pageResponse := httptest.NewRecorder()
 	server.adminEngine.ServeHTTP(pageResponse, pageRequest)
 	if pageResponse.Code != http.StatusOK ||
@@ -222,6 +226,8 @@ func newDistributionTestServer(t *testing.T, adminToken string) *Server {
 		config.Config{
 			AdminListenAddr:          "127.0.0.1:8081",
 			AnnouncementAdminToken:   adminToken,
+			AdminWebUsername:         "eric",
+			AdminWebPassword:         "web-admin-password-123",
 			AnnouncementCacheMaxAge:  300,
 			AdminLoginLimitPerWindow: 10,
 			RateWindow:               15 * time.Minute,

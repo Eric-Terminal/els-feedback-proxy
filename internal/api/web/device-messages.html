@@ -18,7 +18,7 @@
       <a class="admin-nav-link is-active" href="/admin/device-messages" aria-current="page">设备留言</a>
       <a class="admin-nav-link" href="/admin/distribution">官方数据</a>
     </nav>
-    {{if .ShowLogout}}<form method="post" action="/admin/logout"><button class="button button-secondary">退出</button></form>{{end}}
+    <form method="post" action="/admin/logout"><button class="button button-secondary" type="submit">退出</button></form>
   </header>
   <main class="page-shell">
     <p id="status" role="status" aria-live="polite"></p>

@@ -105,11 +105,11 @@ func writeDeviceMessageError(c *gin.Context, err error) {
 }
 
 func (s *Server) handleDeviceMessageAdminPage(c *gin.Context) {
-	writeAnnouncementAdminPageHeaders(c)
-	if !s.prepareAdminPageSession(c) {
+	pageData, ok := s.prepareAdminPageSession(c)
+	if !ok {
 		return
 	}
-	if err := deviceMessageTemplate.ExecuteTemplate(c.Writer, "device-messages.html", s.adminPageData()); err != nil {
+	if err := deviceMessageTemplate.ExecuteTemplate(c.Writer, "device-messages.html", pageData); err != nil {
 		c.Status(http.StatusInternalServerError)
 	}
 }

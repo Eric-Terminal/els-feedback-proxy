@@ -89,8 +89,9 @@
 - `SELF_UPDATE_GITHUB_TOKEN`：自动更新读取 Release 时使用的 GitHub Token（可选，公开仓库可不填）
 - `SELF_UPDATE_SERVICE_NAME`：更新完成后重启的 systemd 服务名（默认 `els-feedback-proxy`）
 - `SELF_UPDATE_WORKING_DIR`：自动更新工作目录（可选，默认取当前可执行文件所在目录）
-- `ANNOUNCEMENT_ADMIN_TOKEN`：服务管理口令（至少 16 个字符）；留空时不启动公告、意见征集、官方数据管理页面和管理 API
-- `ADMIN_WEB_AUTH_DISABLED`：是否让内网 WebUI 自动建立管理会话（默认 `false`）；启用时仍需配置管理口令作为会话签名密钥
+- `ANNOUNCEMENT_ADMIN_TOKEN`：管理 CLI 与 API 访问令牌（至少 16 个字符）；与管理台网页登录凭据独立
+- `ADMIN_WEB_USERNAME`：管理页面登录用户名（1~64 个字符，不含空白或控制字符）；启用管理 WebUI 时必须与 `ADMIN_WEB_PASSWORD` 同时配置
+- `ADMIN_WEB_PASSWORD`：管理页面登录密码（至少 12 个字符）；不支持任何免登录模式
 - `ANNOUNCEMENT_CACHE_MAX_AGE_SECONDS`：Cloudflare 边缘缓存秒数（默认 `300`，范围 `30~3600`）
 - `ADMIN_LOGIN_LIMIT_PER_WINDOW`：管理页面每 IP 登录尝试上限（默认 `10`，每 15 分钟）
 - `TELEMETRY_RATE_LIMIT_PER_MINUTE`：每个来源 IP 每分钟可提交的遥测批次数（默认 `30`，仅保存在进程内）
@@ -116,22 +117,25 @@ Attest。来源 IP 只进入进程内一分钟固定窗口限流键，既不写�
 超出配额时先删除最旧普通指标，再删除最旧诊断；新普通指标不会为了腾出空间而
 淘汰已有诊断。
 
-## 内网管理页面
+## 管理页面
 
-配置 `ANNOUNCEMENT_ADMIN_TOKEN` 和受保护的管理监听地址。仅在管理端口已经由局域网、防火墙或 VPN 隔离时，才启用 WebUI 免登录：
+按零信任要求，管理页面不支持内网免登录。配置受保护的管理监听地址以及独立的网页登录用户名与密码（管理 CLI 继续使用 `ANNOUNCEMENT_ADMIN_TOKEN`）：
 
 ```text
-ADMIN_LISTEN_ADDR=192.168.31.102:8521
-ADMIN_WEB_AUTH_DISABLED=true
+ADMIN_LISTEN_ADDR=127.0.0.1:8521
+ANNOUNCEMENT_ADMIN_TOKEN=<CLI_API_TOKEN>
+ADMIN_WEB_USERNAME=admin
+ADMIN_WEB_PASSWORD=<STRONG_WEB_PASSWORD>
 ```
 
-然后在同一局域网内访问：
+访问以下页面时均需先通过用户名与密码认证；服务端维护有状态会话，退出登录或重启进程后旧会话立即失效：
 
 ```text
-http://192.168.31.102:8521/
-http://192.168.31.102:8521/admin/announcements
-http://192.168.31.102:8521/admin/surveys
-http://192.168.31.102:8521/admin/distribution
+http://127.0.0.1:8521/
+http://127.0.0.1:8521/admin/announcements
+http://127.0.0.1:8521/admin/surveys
+http://127.0.0.1:8521/admin/device-messages
+http://127.0.0.1:8521/admin/distribution
 ```
 
 公网监听器不会注册 `/admin/*` 和 `/v1/admin/*`。管理监听地址完全由部署配置决定；当前家庭服务器通过防火墙、端口映射和 Cloudflare Tunnel 路由保证 `8521` 不暴露到公网。
