@@ -81,6 +81,9 @@ func (s *Server) registerAdminUIRoutes() {
 	s.adminEngine.GET("/admin/distribution", s.handleDistributionAdminPage)
 	s.adminEngine.GET("/admin/surveys", s.handleSurveyAdminPage)
 	s.adminEngine.GET("/admin/device-messages", s.handleDeviceMessageAdminPage)
+	s.adminEngine.GET("/admin/login", func(c *gin.Context) {
+		c.Redirect(http.StatusSeeOther, "/")
+	})
 	s.adminEngine.POST("/admin/login", s.handleAnnouncementAdminLogin)
 	s.adminEngine.POST("/admin/logout", s.handleAnnouncementAdminLogout)
 
@@ -153,7 +156,7 @@ func (s *Server) handleAnnouncementAdminLogin(c *gin.Context) {
 		c.String(http.StatusForbidden, "管理页面未配置登录凭据")
 		return
 	}
-	if hasOriginOrReferer(c.Request) && !isSameOriginAdminRequest(c.Request) {
+	if hasBrowserSourceMetadata(c.Request) && !isSameOriginAdminRequest(c.Request) {
 		writeAnnouncementAdminPageHeaders(c)
 		c.String(http.StatusForbidden, "登录请求来源无效")
 		return
@@ -367,25 +370,32 @@ func adminLoginFailureLocation(next string) string {
 	return target + "?login=failed"
 }
 
-func hasOriginOrReferer(request *http.Request) bool {
-	return strings.TrimSpace(request.Header.Get("Origin")) != "" ||
+func hasBrowserSourceMetadata(request *http.Request) bool {
+	return strings.TrimSpace(request.Header.Get("Sec-Fetch-Site")) != "" ||
+		strings.TrimSpace(request.Header.Get("Origin")) != "" ||
 		strings.TrimSpace(request.Header.Get("Referer")) != ""
 }
 
 func isSameOriginAdminRequest(request *http.Request) bool {
-	source := strings.TrimSpace(request.Header.Get("Origin"))
-	if source == "" {
-		source = strings.TrimSpace(request.Header.Get("Referer"))
-	}
-	if source == "" {
+	secFetchSite := strings.TrimSpace(request.Header.Get("Sec-Fetch-Site"))
+	if secFetchSite != "" && !strings.EqualFold(secFetchSite, "same-origin") {
 		return false
 	}
 
-	parsed, err := url.Parse(source)
-	if err != nil {
-		return false
+	origin := strings.TrimSpace(request.Header.Get("Origin"))
+	if origin != "" && !strings.EqualFold(origin, "null") {
+		parsed, err := url.Parse(origin)
+		return err == nil && strings.EqualFold(parsed.Host, request.Host)
 	}
-	return strings.EqualFold(parsed.Host, request.Host)
+
+	if referer := strings.TrimSpace(request.Header.Get("Referer")); referer != "" {
+		parsed, err := url.Parse(referer)
+		return err == nil && strings.EqualFold(parsed.Host, request.Host)
+	}
+
+	// Chromium 在隐私策略抑制 Referer 时会将同源表单 POST 的 Origin 序列化为 "null"，
+	// 此时仅在浏览器内核明确标记 Sec-Fetch-Site: same-origin 时放行，跨站 Origin: null 仍拒绝。
+	return strings.EqualFold(secFetchSite, "same-origin")
 }
 
 func servePublicAdminAsset(name, contentType string) gin.HandlerFunc {
@@ -431,7 +441,7 @@ func writeAnnouncementAdminPageHeaders(c *gin.Context) {
 		"base-uri 'none'",
 		"frame-ancestors 'none'",
 	}, "; "))
-	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Referrer-Policy", "same-origin")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("X-Frame-Options", "DENY")
 	c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")

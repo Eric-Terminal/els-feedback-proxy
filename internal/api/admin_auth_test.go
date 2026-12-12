@@ -298,3 +298,77 @@ func TestAdminWebLoginRateLimitingFallbackAndSessionExpiry(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminBrowserNullOriginFormNavigationAndCrossSiteRejection(t *testing.T) {
+	announcements, err := store.NewAnnouncementStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(
+		config.Config{
+			AdminListenAddr:          "192.168.31.102:8521",
+			AdminWebUsername:         "eric",
+			AdminWebPassword:         "web-secret-password-987",
+			AdminLoginLimitPerWindow: 20,
+			RateWindow:               15 * time.Minute,
+		},
+		nil, nil, nil, nil, nil, nil, nil, announcements, nil, nil, nil,
+	)
+
+	// 1. 直接 GET /admin/login 应平滑重定向回首页，页面头使用 Referrer-Policy: same-origin。
+	getLoginResp := httptest.NewRecorder()
+	server.adminEngine.ServeHTTP(getLoginResp, httptest.NewRequest(http.MethodGet, "/admin/login", nil))
+	if getLoginResp.Code != http.StatusSeeOther || getLoginResp.Header().Get("Location") != "/" {
+		t.Fatalf("GET /admin/login 应 303 跳转回 /，实际 status=%d location=%q", getLoginResp.Code, getLoginResp.Header().Get("Location"))
+	}
+
+	homeResp := httptest.NewRecorder()
+	server.adminEngine.ServeHTTP(homeResp, httptest.NewRequest(http.MethodGet, "/", nil))
+	if gotPolicy := homeResp.Header().Get("Referrer-Policy"); gotPolicy != "same-origin" {
+		t.Fatalf("管理页面 Referrer-Policy 应为 same-origin，实际 %q", gotPolicy)
+	}
+
+	// 2. 跨站网页伪造 Origin: null（浏览器标记 Sec-Fetch-Site: cross-site，或无 Sec-Fetch-Site）必须被 403 拒绝。
+	form := url.Values{"username": {"eric"}, "password": {"web-secret-password-987"}}
+	for _, secFetchSite := range []string{"cross-site", "same-site", ""} {
+		req := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(form.Encode()))
+		req.Host = "192.168.31.102:8521"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "null")
+		if secFetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", secFetchSite)
+		}
+		resp := httptest.NewRecorder()
+		server.adminEngine.ServeHTTP(resp, req)
+		if resp.Code != http.StatusForbidden {
+			t.Fatalf("非同源 Origin: null (Sec-Fetch-Site=%q) 登录请求应被 403 拒绝，实际 %d", secFetchSite, resp.Code)
+		}
+	}
+
+	// 3. Chromium 在隐私策略抑制 Referer 时发送的同源表单（Origin: null + Sec-Fetch-Site: same-origin）必须正常放行。
+	sameOriginLoginReq := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(form.Encode()))
+	sameOriginLoginReq.Host = "192.168.31.102:8521"
+	sameOriginLoginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	sameOriginLoginReq.Header.Set("Origin", "null")
+	sameOriginLoginReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	sameOriginLoginResp := httptest.NewRecorder()
+	server.adminEngine.ServeHTTP(sameOriginLoginResp, sameOriginLoginReq)
+	if sameOriginLoginResp.Code != http.StatusSeeOther {
+		t.Fatalf("同源 Origin: null + Sec-Fetch-Site: same-origin 登录应返回 303，实际 %d body=%s", sameOriginLoginResp.Code, sameOriginLoginResp.Body.String())
+	}
+	cookie := findCookieByName(sameOriginLoginResp.Result().Cookies(), adminSessionCookieName)
+	if cookie == nil {
+		t.Fatal("同源表单登录未签发会话 Cookie")
+	}
+
+	sameOriginLogoutReq := httptest.NewRequest(http.MethodPost, "/admin/logout", nil)
+	sameOriginLogoutReq.Host = "192.168.31.102:8521"
+	sameOriginLogoutReq.Header.Set("Origin", "null")
+	sameOriginLogoutReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	sameOriginLogoutReq.AddCookie(cookie)
+	sameOriginLogoutResp := httptest.NewRecorder()
+	server.adminEngine.ServeHTTP(sameOriginLogoutResp, sameOriginLogoutReq)
+	if sameOriginLogoutResp.Code != http.StatusSeeOther {
+		t.Fatalf("同源 Origin: null + Sec-Fetch-Site: same-origin 退出应返回 303，实际 %d", sameOriginLogoutResp.Code)
+	}
+}
